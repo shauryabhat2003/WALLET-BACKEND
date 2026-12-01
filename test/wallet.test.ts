@@ -40,6 +40,16 @@ async function balance(accountId: string): Promise<number> {
   return body.balancePaise;
 }
 
+test("serves API information and a health response", async () => {
+  const root = await fetch(`${baseUrl}/`);
+  assert.equal(root.status, 200);
+  assert.equal((await root.json() as { service: string }).service, "small-wallet-api");
+
+  const health = await fetch(`${baseUrl}/health`);
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { status: "ok" });
+});
+
 test("transfers funds between accounts", async () => {
   const fromAccountId = await createAccount();
   const toAccountId = await createAccount();

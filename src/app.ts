@@ -59,6 +59,20 @@ async function handleRequest(
     const url = new URL(request.url ?? "/", "http://localhost");
     const path = url.pathname;
 
+    if (method === "GET" && path === "/") {
+      sendJson(response, 200, {
+        service: "small-wallet-api",
+        status: "ok",
+        endpoints: ["POST /accounts", "POST /accounts/:accountId/deposits", "GET /accounts/:accountId/balance", "POST /transfers", "GET /health"],
+      });
+      return;
+    }
+
+    if (method === "GET" && path === "/health") {
+      sendJson(response, 200, { status: "ok" });
+      return;
+    }
+
     if (method === "POST" && path === "/accounts") {
       sendJson(response, 201, wallet.createAccount());
       return;

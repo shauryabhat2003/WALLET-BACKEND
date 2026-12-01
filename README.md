@@ -19,6 +19,8 @@ Run the test suite with `npm test`.
 
 | Method | Path | Body / header | Result |
 | --- | --- | --- | --- |
+| `GET` | `/` | None | Shows API name and route list. |
+| `GET` | `/health` | None | Returns `{ "status": "ok" }` for service health checks. |
 | `POST` | `/accounts` | None | Creates an account with a zero balance. |
 | `POST` | `/accounts/:accountId/deposits` | `{ "amountPaise": 500 }` | Adds a positive whole-paise amount. |
 | `GET` | `/accounts/:accountId/balance` | None | Reads the current balance. |
@@ -31,3 +33,5 @@ Errors use `{ "error": { "code": "…", "message": "…" } }`. A transfer with i
 ## Design notes
 
 The storage is an in-memory `Map`, so balances reset when the process restarts. Each transfer validates both accounts and the source balance before updating either balance. The update is synchronous, with no asynchronous work between the debit and credit, so requests handled by this single Node.js process cannot interleave halfway through a transfer. This does not coordinate multiple server processes and is not a substitute for a database transaction in production.
+
+For Render HTTP health checks, configure the health check path as `/health`. This endpoint reports whether the process is responding; it does not prevent a free Render service from spinning down after inactivity. The first request after spin-down can take about a minute, and in-memory balances reset when the service restarts.
