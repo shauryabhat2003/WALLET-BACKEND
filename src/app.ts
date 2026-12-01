@@ -1,4 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { randomUUID } from "node:crypto";
+import { logEvent, normalizeRoute, RequestMetrics } from "./observability.js";
 import { WalletError, WalletService } from "./wallet/wallet-service.js";
 
 const MAX_BODY_BYTES = 16 * 1024;
@@ -53,6 +55,8 @@ async function handleRequest(
   request: IncomingMessage,
   response: ServerResponse,
   wallet: WalletService,
+  metrics: RequestMetrics,
+  requestId: string,
 ): Promise<void> {
   try {
     const method = request.method ?? "GET";
@@ -70,6 +74,11 @@ async function handleRequest(
 
     if (method === "GET" && path === "/health") {
       sendJson(response, 200, { status: "ok" });
+      return;
+    }
+
+    if (method === "GET" && path === "/metrics") {
+      sendJson(response, 200, metrics.snapshot());
       return;
     }
 
@@ -121,12 +130,40 @@ async function handleRequest(
       sendJson(response, error.statusCode, { error: { code: error.code, message: error.message } });
       return;
     }
+    logEvent({
+      level: "error",
+      event: "request_failed",
+      requestId,
+      errorName: error instanceof Error ? error.name : "UnknownError",
+      errorMessage: error instanceof Error ? error.message : "Unknown error",
+      stack: error instanceof Error ? error.stack : undefined,
+    }, true);
     sendJson(response, 500, { error: { code: "INTERNAL_ERROR", message: "An unexpected error occurred." } });
   }
 }
 
 export function createApp(wallet = new WalletService()): Server {
+  const metrics = new RequestMetrics();
   return createServer((request, response) => {
-    void handleRequest(request, response, wallet);
+    const requestId = randomUUID();
+    const startedAt = performance.now();
+    const method = request.method ?? "GET";
+    const path = new URL(request.url ?? "/", "http://localhost").pathname;
+    const route = normalizeRoute(path);
+    response.setHeader("x-request-id", requestId);
+    response.once("finish", () => {
+      const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
+      metrics.record(method, route, response.statusCode, durationMs);
+      logEvent({
+        level: "info",
+        event: "http_request",
+        requestId,
+        method,
+        route,
+        statusCode: response.statusCode,
+        durationMs,
+      });
+    });
+    void handleRequest(request, response, wallet, metrics, requestId);
   });
 }

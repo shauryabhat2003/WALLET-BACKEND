@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { AddressInfo } from "node:net";
 import { createApp } from "../src/app.js";
+import { WalletService } from "../src/wallet/wallet-service.js";
 
 const app = createApp();
 let baseUrl: string;
@@ -48,6 +49,45 @@ test("serves API information and a health response", async () => {
   const health = await fetch(`${baseUrl}/health`);
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { status: "ok" });
+});
+
+test("reports request metrics with normalized account routes", async () => {
+  const response = await fetch(`${baseUrl}/accounts/private-account-id/balance`);
+  assert.equal(response.status, 404);
+  assert.ok(response.headers.get("x-request-id"));
+
+  const metricsResponse = await fetch(`${baseUrl}/metrics`);
+  assert.equal(metricsResponse.status, 200);
+  const metrics = await metricsResponse.json() as {
+    requestsTotal: number;
+    responsesByStatus: Record<string, number>;
+    routes: Array<{ route: string; clientErrors: number }>;
+  };
+  assert.ok(metrics.requestsTotal >= 2);
+  assert.ok((metrics.responsesByStatus["404"] ?? 0) >= 1);
+  assert.ok(metrics.routes.some((route) => route.route === "/accounts/:accountId/balance" && route.clientErrors >= 1));
+  assert.equal(JSON.stringify(metrics).includes("private-account-id"), false);
+});
+
+test("returns a generic 500 and logs context for unexpected errors", async () => {
+  const failingWallet = new class extends WalletService {
+    override createAccount(): ReturnType<WalletService["createAccount"]> {
+      throw new Error("internal detail that should not reach the client");
+    }
+  }();
+  const failingApp = createApp(failingWallet);
+  await new Promise<void>((resolve) => failingApp.listen(0, "127.0.0.1", resolve));
+  const address = failingApp.address() as AddressInfo;
+  try {
+    const response = await fetch(`http://127.0.0.1:${address.port}/accounts`, { method: "POST" });
+    assert.equal(response.status, 500);
+    assert.ok(response.headers.get("x-request-id"));
+    assert.deepEqual(await response.json(), {
+      error: { code: "INTERNAL_ERROR", message: "An unexpected error occurred." },
+    });
+  } finally {
+    await new Promise<void>((resolve, reject) => failingApp.close((error) => error ? reject(error) : resolve()));
+  }
 });
 
 test("transfers funds between accounts", async () => {
